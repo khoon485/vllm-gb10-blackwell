@@ -5,6 +5,7 @@
 
 #ifndef USE_ROCM
   #include <cub/cub.cuh>
+  #include <cuda/std/functional>
 #else
   #include <hipcub/hipcub.hpp>
 #endif
@@ -55,7 +56,7 @@ __global__ void dynamic_per_token_scaled_fp8_quant_kernel(
   using BlockReduce = cub::BlockReduce<float, 256>;
   __shared__ typename BlockReduce::TempStorage reduceStorage;
   float const block_absmax_val_maybe =
-      BlockReduce(reduceStorage).Reduce(absmax_val, cub::Max{}, blockDim.x);
+      BlockReduce(reduceStorage).Reduce(absmax_val, cuda::maximum<>(), blockDim.x);
   __shared__ float token_scale;
   if (tid == 0) {
     if (scale_ub) {

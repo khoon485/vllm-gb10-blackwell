@@ -468,11 +468,89 @@ class NvmlCudaPlatform(CudaPlatformBase):
         return pynvml.nvmlDeviceGetUUID(handle)
 
     @classmethod
+    def _get_uma_memory(cls) -> int:
+        """
+        Read /proc/meminfo for accurate memory reporting on UMA systems.
+
+        DGX Spark (Grace Blackwell) uses unified memory architecture where
+        GPU shares system memory with CPU. NVML/CUDA APIs don't account for
+        memory that can be reclaimed from SWAP, so we read /proc/meminfo.
+
+        Reference: NVIDIA DGX Spark documentation on UMA memory reporting.
+        """
+        try:
+            with open('/proc/meminfo', 'r') as f:
+                mem_available = 0
+                swap_free = 0
+                huge_pages_total = 0
+                huge_pages_free = 0
+                huge_page_size = 0
+
+                for line in f:
+                    if line.startswith('MemAvailable:'):
+                        mem_available = int(line.split()[1]) * 1024  # KB to bytes
+                    elif line.startswith('SwapFree:'):
+                        swap_free = int(line.split()[1]) * 1024
+                    elif line.startswith('HugePages_Total:'):
+                        huge_pages_total = int(line.split()[1])
+                    elif line.startswith('HugePages_Free:'):
+                        huge_pages_free = int(line.split()[1])
+                    elif line.startswith('Hugepagesize:'):
+                        huge_page_size = int(line.split()[1]) * 1024
+
+                    # Early exit if we have all values
+                    if all([mem_available, swap_free is not None,
+                           huge_pages_total is not None,
+                           huge_pages_free is not None,
+                           huge_page_size]):
+                        break
+
+                # If HugeTLB is configured, use it (HugePages are not swappable)
+                if huge_pages_total > 0:
+                    available = huge_pages_free * huge_page_size
+                    logger.info(
+                        "UMA: Using HugeTLB memory: %.2f GB available",
+                        available / (1024**3))
+                else:
+                    # Use MemAvailable (includes reclaimable buffers/cache)
+                    available = mem_available
+                    logger.info(
+                        "UMA: MemAvailable: %.2f GB, SwapFree: %.2f GB",
+                        mem_available / (1024**3), swap_free / (1024**3))
+
+                return available
+        except Exception as e:
+            logger.warning("Failed to read UMA memory from /proc/meminfo: %s", e)
+            # Fallback to torch.cuda
+            device_props = torch.cuda.get_device_properties(0)
+            return device_props.total_memory
+
+    @classmethod
     @with_nvml_context
     def get_device_total_memory(cls, device_id: int = 0) -> int:
+        # Detect Grace Blackwell UMA architecture
+        try:
+            device_name = cls.get_device_name(device_id)
+            if "GB" in device_name or "Grace" in device_name:
+                logger.info(
+                    "Detected UMA device (%s), using /proc/meminfo for "
+                    "accurate memory reporting", device_name)
+                return cls._get_uma_memory()
+        except Exception as e:
+            logger.warning("Failed to check device name for UMA: %s", e)
+
+        # Standard NVML path for discrete GPUs
         physical_device_id = cls.device_id_to_physical_device_id(device_id)
         handle = pynvml.nvmlDeviceGetHandleByIndex(physical_device_id)
-        return int(pynvml.nvmlDeviceGetMemoryInfo(handle).total)
+        try:
+            return int(pynvml.nvmlDeviceGetMemoryInfo(handle).total)
+        except pynvml.NVMLError as e:
+            # Fallback to torch.cuda if NVML memory info not supported
+            logger.warning(
+                "NVML memory query failed for device %d (%s), "
+                "falling back to torch.cuda", device_id, e)
+            device_props = torch.cuda.get_device_properties(device_id)
+            return device_props.total_memory
 
     @classmethod
     @with_nvml_context

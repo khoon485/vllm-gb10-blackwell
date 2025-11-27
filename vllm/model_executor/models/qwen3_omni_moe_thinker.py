@@ -964,6 +964,11 @@ class Qwen3OmniMoeThinkerForConditionalGeneration(
             audio_config = thinker_config.audio_config
             audio_config._attn_implementation_autoset = True
             audio_config._attn_implementation = "flash_attention_2"
+
+            # Set torch_dtype for vision_config to suppress Flash Attention warnings
+            vision_config = thinker_config.vision_config
+            if not hasattr(vision_config, 'torch_dtype') or vision_config.torch_dtype is None:
+                vision_config.torch_dtype = vllm_config.model_config.dtype
         else:
             logger.warning(
                 "flash_attn is not available, the model may not yield the "

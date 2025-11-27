@@ -195,10 +195,6 @@ class cmake_build_ext(build_ext):
 
         if is_ninja_available():
             build_tool = ['-G', 'Ninja']
-            cmake_args += [
-                '-DCMAKE_JOB_POOL_COMPILE:STRING=compile',
-                '-DCMAKE_JOB_POOLS:STRING=compile={}'.format(num_jobs),
-            ]
         else:
             # Default build tool to whatever cmake picks.
             build_tool = []

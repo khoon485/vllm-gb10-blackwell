@@ -953,7 +953,12 @@ environment_variables: dict[str, Callable[[], Any]] = {
     # generations on machines < 100 for compressed-tensors
     # models
     "VLLM_USE_NVFP4_CT_EMULATIONS":
-    lambda: bool(int(os.getenv("VLLM_USE_NVFP4_CT_EMULATIONS", "0")))
+    lambda: bool(int(os.getenv("VLLM_USE_NVFP4_CT_EMULATIONS", "0"))),
+
+    # Path to PTXAS binary for Triton compilation
+    # Required for GB10 (sm_121) GPU support
+    "TRITON_PTXAS_PATH":
+    lambda: os.getenv("TRITON_PTXAS_PATH", "/usr/local/cuda/bin/ptxas")
 }
 
 # --8<-- [end:env-vars-definition]
